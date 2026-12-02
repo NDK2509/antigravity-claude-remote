@@ -1,0 +1,12 @@
+{
+  "name": "developer",
+  "displayName": "Senior Developer",
+  "version": "1.0.0",
+  "description": "Senior TypeScript/Node.js & MCP Apps developer subagent specialized in implementing the claude-bridge plugin from docs/ and specs/.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Implement Phase 1 (TASK-001 to TASK-006) of claude-bridge from specs/tasks.md",
+    "Build the MCP App Remote Control Console UI per specs/ui-remote-console.md",
+    "Run tests and package the claude-bridge Antigravity plugin"
+  ]
+}

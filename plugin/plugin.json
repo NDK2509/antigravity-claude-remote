@@ -1,0 +1,12 @@
+{
+  "name": "claude-bridge",
+  "displayName": "Claude Bridge",
+  "version": "0.1.0",
+  "description": "Discover, monitor, and remote-control local Claude Code sessions directly from Antigravity.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List my active Claude Code sessions and their current status",
+    "Open the Claude Remote Control Console for this workspace",
+    "Ask my Claude session in this project to summarize its recent progress"
+  ]
+}

@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Claude Remote Control Console</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="console-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+      <aside id="sessions-sidebar" class="sessions-sidebar" aria-label="Claude sessions">
+        <div class="sidebar-header">
+          <div class="sidebar-brand">
+            <span id="brand-icon" class="brand-badge"></span>
+            <span class="brand-title">Claude Remote</span>
+            <span id="session-count" class="count-pill">0</span>
+          </div>
+          <div class="sidebar-header-actions">
+            <button id="sidebar-new-btn" class="icon-btn" type="button" title="Start new Claude session" aria-label="New session"></button>
+            <button id="sidebar-close-btn" class="icon-btn mobile-only" type="button" title="Close sessions" aria-label="Close sessions"></button>
+          </div>
+        </div>
+
+        <div class="sidebar-search-wrap">
+          <div class="search-box">
+            <span id="search-icon" class="search-icon"></span>
+            <input
+              id="session-search"
+              class="search-input"
+              type="search"
+              placeholder="Filter sessions or path…"
+              aria-label="Filter sessions"
+            />
+            <kbd class="kbd-hint">⌘K</kbd>
+          </div>
+          <div id="session-filter-bar" class="filter-bar" role="tablist" aria-label="Filter sessions by status">
+            <button type="button" class="filter-chip is-active" data-filter="all" role="tab" aria-selected="true">All</button>
+            <button type="button" class="filter-chip" data-filter="active" role="tab" aria-selected="false">Active</button>
+            <button type="button" class="filter-chip" data-filter="waiting" role="tab" aria-selected="false">Waiting</button>
+          </div>
+        </div>
+
+        <div id="session-list" class="session-list" role="listbox" aria-label="Session list"></div>
+      </aside>
+
+      <div class="main-column">
+        <header class="top-bar">
+          <div class="top-bar-left">
+            <button
+              id="sidebar-toggle-btn"
+              class="icon-btn"
+              type="button"
+              title="Toggle sessions sidebar"
+              aria-label="Toggle sessions sidebar"
+            ></button>
+            <span id="active-session-name" class="active-session-name">No session selected</span>
+            <span id="status-badge" class="status-badge status-idle" title="Session status">
+              <span class="status-dot"></span>
+              <span id="status-text">Idle</span>
+            </span>
+          </div>
+          <div class="top-bar-right">
+            <button id="refresh-btn" class="icon-btn" type="button" title="Refresh session list" aria-label="Refresh sessions"></button>
+            <button id="new-session-btn" class="btn btn-secondary btn-sm" type="button" title="Start a new Claude session">
+              <span id="new-btn-icon" class="btn-icon-slot"></span>
+              <span>New</span>
+            </button>
+            <button
+              id="stop-btn"
+              class="btn btn-danger btn-sm"
+              type="button"
+              disabled
+              title="Interrupt running Claude session (SIGINT)"
+            >
+              <span id="stop-btn-icon" class="btn-icon-slot"></span>
+              <span>Stop</span>
+            </button>
+          </div>
+        </header>
+
+        <div id="session-meta-bar" class="meta-bar">
+          <div class="meta-bar-left">
+            <button id="cwd-btn" class="meta-pill meta-pill-copy" type="button" title="Copy working directory path">
+              <span id="cwd-icon" class="meta-icon"></span>
+              <span id="cwd-display" class="cwd-display">—</span>
+            </button>
+            <button id="session-id-btn" class="meta-pill meta-pill-copy hidden" type="button" title="Copy full session ID">
+              <span id="session-id-display" class="session-id-display"></span>
+            </button>
+          </div>
+          <div class="meta-bar-right">
+            <span id="session-kind-pill" class="kind-pill hidden"></span>
+            <span id="waiting-pill" class="waiting-pill hidden"></span>
+          </div>
+        </div>
+
+        <div id="error-banner" class="error-banner hidden" role="alert">
+          <div class="error-banner-inner">
+            <span id="error-icon" class="error-icon"></span>
+            <span id="error-banner-text"></span>
+          </div>
+          <button id="error-dismiss-btn" class="icon-btn" type="button" aria-label="Dismiss error"></button>
+        </div>
+
+        <div class="transcript-viewport">
+          <main id="transcript-pane" class="transcript-pane">
+            <div id="load-earlier-wrap" class="load-earlier-wrap hidden">
+              <button id="load-earlier-btn" class="btn btn-ghost btn-sm" type="button">
+                Load earlier messages
+              </button>
+            </div>
+
+            <div id="transcript-skeleton" class="transcript-skeleton hidden" aria-hidden="true">
+              <div class="skeleton-card">
+                <div class="skeleton-line skeleton-short"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line skeleton-med"></div>
+              </div>
+              <div class="skeleton-card">
+                <div class="skeleton-line skeleton-short"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line skeleton-short"></div>
+              </div>
+              <div class="skeleton-card">
+                <div class="skeleton-line skeleton-short"></div>
+                <div class="skeleton-line skeleton-med"></div>
+              </div>
+            </div>
+
+            <div id="transcript-empty" class="empty-state">
+              <div id="empty-icon" class="empty-icon"></div>
+              <p class="empty-title">No session selected</p>
+              <p class="empty-subtitle">
+                Pick an active or recent Claude Code session from the sidebar, or launch a new session in any workspace.
+              </p>
+              <button id="empty-new-btn" class="btn btn-primary btn-sm" type="button">
+                <span id="empty-new-icon" class="btn-icon-slot"></span>
+                <span>Start New Session</span>
+              </button>
+            </div>
+
+            <div id="transcript-list" class="transcript-list"></div>
+          </main>
+
+          <button id="jump-bottom-btn" class="jump-bottom-btn hidden" type="button" title="Jump to latest messages">
+            <span id="jump-bottom-icon" class="btn-icon-slot"></span>
+            <span>Jump to latest</span>
+          </button>
+        </div>
+
+        <footer class="command-bar">
+          <div class="composer-box">
+            <textarea
+              id="prompt-input"
+              class="prompt-input"
+              rows="1"
+              placeholder="Send a prompt to Claude… (Enter to send, Shift+Enter for newline)"
+            ></textarea>
+            <div class="composer-toolbar">
+              <div class="toolbar-left">
+                <div id="permission-picker" class="mode-picker mode-picker-up" data-mode="acceptEdits">
+                  <button
+                    id="permission-trigger"
+                    class="mode-trigger"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-label="Claude Code permission mode"
+                    title="Claude Code permission mode"
+                  >
+                    <span class="mode-trigger-icon"></span>
+                    <span class="mode-trigger-label">Accept Edits</span>
+                    <span class="mode-trigger-chevron"></span>
+                  </button>
+                  <div id="permission-menu" class="mode-menu hidden" role="listbox" aria-label="Permission mode"></div>
+                </div>
+
+                <div id="model-picker" class="mode-picker mode-picker-up" data-model="default">
+                  <button
+                    id="model-trigger"
+                    class="mode-trigger"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-label="Claude model"
+                    title="Claude model"
+                  >
+                    <span class="mode-trigger-icon"></span>
+                    <span class="mode-trigger-label">Default</span>
+                    <span class="mode-trigger-chevron"></span>
+                  </button>
+                  <div id="model-menu" class="mode-menu hidden" role="listbox" aria-label="Claude model"></div>
+                </div>
+
+                <label
+                  id="fork-toggle-wrap"
+                  class="switch-pill hidden"
+                  title="Use --fork-session so this turn branches without colliding with an open interactive terminal"
+                >
+                  <input id="fork-checkbox" class="switch-input" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                  <span class="switch-label">Fork</span>
+                </label>
+              </div>
+
+              <div class="toolbar-right">
+                <button
+                  id="send-agy-btn"
+                  class="btn btn-ghost btn-sm hidden"
+                  type="button"
+                  title="Send the latest Claude output back to the Antigravity conversation"
+                >
+                  <span id="send-agy-icon" class="btn-icon-slot"></span>
+                  <span>Send to Antigravity</span>
+                </button>
+                <button id="send-btn" class="btn btn-primary btn-send" type="button" title="Send prompt">
+                  <span id="send-btn-icon" class="btn-icon-slot"></span>
+                  <span>Send</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <div id="new-session-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="modal-title">New Claude Session</h2>
+          <button id="modal-close-btn" class="icon-btn" type="button" aria-label="Close modal"></button>
+        </div>
+        <form id="new-session-form" class="modal-body">
+          <div class="field-label">
+            <span>Working Directory (<code>cwd</code>)</span>
+            <input id="new-cwd-input" class="text-input" type="text" required placeholder="/home/user/project" />
+            <div id="recent-cwd-chips" class="recent-cwd-chips hidden"></div>
+          </div>
+          <div class="modal-grid">
+            <div class="field-label">
+              <span>Permission Mode</span>
+              <div id="new-permission-picker" class="mode-picker mode-picker-down mode-picker-full" data-mode="acceptEdits">
+                <button
+                  id="new-permission-trigger"
+                  class="mode-trigger mode-trigger-full"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                  aria-label="New session permission mode"
+                >
+                  <span class="mode-trigger-icon"></span>
+                  <span class="mode-trigger-label">Accept Edits</span>
+                  <span class="mode-trigger-chevron"></span>
+                </button>
+                <div id="new-permission-menu" class="mode-menu hidden" role="listbox" aria-label="New session permission mode"></div>
+              </div>
+            </div>
+            <div class="field-label">
+              <span>Model</span>
+              <div id="new-model-picker" class="mode-picker mode-picker-down mode-picker-full" data-model="default">
+                <button
+                  id="new-model-trigger"
+                  class="mode-trigger mode-trigger-full"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                  aria-label="New session Claude model"
+                >
+                  <span class="mode-trigger-icon"></span>
+                  <span class="mode-trigger-label">Default</span>
+                  <span class="mode-trigger-chevron"></span>
+                </button>
+                <div id="new-model-menu" class="mode-menu hidden" role="listbox" aria-label="New session Claude model"></div>
+              </div>
+            </div>
+          </div>
+          <label class="field-label">
+            <span>Initial Prompt</span>
+            <textarea
+              id="new-prompt-input"
+              class="text-input"
+              rows="4"
+              required
+              placeholder="What should Claude work on?"
+            ></textarea>
+          </label>
+          <div class="modal-actions">
+            <button id="modal-cancel-btn" class="btn btn-ghost" type="button">Cancel</button>
+            <button id="modal-submit-btn" class="btn btn-primary" type="submit">Start Session</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "senior-ba",
+  "displayName": "Senior Business Analyst",
+  "version": "1.0.0",
+  "description": "Senior BA subagent that analyzes raw ideas, elicits requirements, and writes structured documentation to docs/ for the next phase.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Analyze my idea and write the full requirements docs to docs/",
+    "Review my product concept, identify gaps and risks, and prepare a handoff doc",
+    "Break down this feature idea into user stories and acceptance criteria in docs/"
+  ]
+}

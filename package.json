@@ -1,0 +1,28 @@
+{
+  "name": "claude-bridge",
+  "version": "0.1.0",
+  "description": "Antigravity plugin and MCP App for remote-controlling local Claude Code sessions",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:ui": "vite build",
+    "build:server": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/server.js --banner:js=\"import { createRequire as __createRequire } from 'module'; const require = __createRequire(import.meta.url);\"",
+    "build": "npm run build:ui && npm run build:server",
+    "test": "tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js",
+    "install:plugin": "node scripts/install-plugin.mjs",
+    "reinstall": "bash scripts/build-and-reinstall.sh"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0",
+    "vite-plugin-singlefile": "^2.1.0"
+  }
+}
