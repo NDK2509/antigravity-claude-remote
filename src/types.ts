@@ -92,6 +92,7 @@ export interface PollEventsResult {
   nextCursor: number;
   status: SessionStatus;
   waitingFor?: string;
+  managed: boolean;
 }
 
 export interface StopSessionResult {

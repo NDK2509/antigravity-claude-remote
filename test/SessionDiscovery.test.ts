@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
-import { SessionDiscovery } from "../src/discovery/SessionDiscovery.js";
+import { normalizeClaudeStatus, SessionDiscovery } from "../src/discovery/SessionDiscovery.js";
 import { encodeClaudeProjectSlug } from "../src/utils/strings.js";
 
 function makeTempClaudeDir(): string {
@@ -136,6 +136,96 @@ test("SessionDiscovery falls back to ~/.claude/sessions/*.json and historical tr
 
     // Path traversal guard
     assert.equal(discovery.resolveTranscriptPath("../../etc/passwd"), undefined);
+  } finally {
+    fs.rmSync(claudeDir, { recursive: true, force: true });
+  }
+});
+
+test("normalizeClaudeStatus handles Claude status synonyms and defaultIfMissing", () => {
+  assert.equal(normalizeClaudeStatus("working"), "running");
+  assert.equal(normalizeClaudeStatus("thinking"), "running");
+  assert.equal(normalizeClaudeStatus("in_progress"), "running");
+  assert.equal(normalizeClaudeStatus("executing"), "running");
+  assert.equal(normalizeClaudeStatus("responding"), "running");
+  assert.equal(normalizeClaudeStatus("needs_input"), "waiting");
+  assert.equal(normalizeClaudeStatus("awaiting_input"), "waiting");
+  assert.equal(normalizeClaudeStatus("permission"), "waiting");
+  assert.equal(normalizeClaudeStatus("ready"), "idle");
+  assert.equal(normalizeClaudeStatus(undefined, "idle"), "idle");
+  assert.equal(normalizeClaudeStatus("", "idle"), "idle");
+  assert.equal(normalizeClaudeStatus(undefined), "stopped");
+});
+
+test("SessionDiscovery prefers fresher live session files and prevents exited managed records from clobbering live sessions", async () => {
+  const claudeDir = makeTempClaudeDir();
+  try {
+    // Older session file (stale idle) and newer session file (busy -> running) for same sessionId
+    fs.writeFileSync(
+      path.join(claudeDir, "sessions", "older.json"),
+      JSON.stringify({
+        pid: process.pid,
+        sessionId: "sess-shared",
+        cwd: "/tmp/shared-repo",
+        kind: "interactive",
+        startedAt: 1700000000000,
+        statusUpdatedAt: 1700000001000,
+        name: "shared-task",
+        status: "idle",
+      }),
+    );
+    fs.writeFileSync(
+      path.join(claudeDir, "sessions", "newer.json"),
+      JSON.stringify({
+        pid: process.pid,
+        sessionId: "sess-shared",
+        cwd: "/tmp/shared-repo",
+        kind: "interactive",
+        startedAt: 1700000000000,
+        statusUpdatedAt: 1700000099000,
+        name: "shared-task",
+        status: "busy",
+      }),
+    );
+
+    const discovery = new SessionDiscovery({
+      claudeDir,
+      execRunner: async () => ({
+        stdout: JSON.stringify([
+          {
+            pid: process.pid,
+            cwd: "/tmp/shared-repo",
+            kind: "interactive",
+            startedAt: 1700000000000,
+            sessionId: "sess-shared",
+            name: "shared-task",
+            // Simulate stale CLI status vs fresher ~/.claude/sessions/*.json
+            status: "waiting",
+            waitingFor: "input needed",
+          },
+        ]),
+        stderr: "",
+      }),
+      managedSessionsProvider: () => [
+        {
+          sessionId: "sess-shared",
+          name: "shared-task",
+          cwd: "/tmp/shared-repo",
+          status: "stopped",
+          kind: "managed",
+          model: "opus",
+          startedAt: 1700000000000,
+          transcriptExists: false,
+        },
+      ],
+    });
+
+    const sessions = await discovery.listSessions({ includeCompleted: true });
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].sessionId, "sess-shared");
+    assert.equal(sessions[0].status, "running");
+    assert.equal(sessions[0].kind, "interactive");
+    assert.equal(sessions[0].waitingFor, undefined);
+    assert.equal(sessions[0].model, "opus");
   } finally {
     fs.rmSync(claudeDir, { recursive: true, force: true });
   }

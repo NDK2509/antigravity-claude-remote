@@ -13,6 +13,8 @@ export interface RawClaudeAgent {
   cwd?: string;
   kind?: string;
   startedAt?: number;
+  updatedAt?: number;
+  statusUpdatedAt?: number;
   sessionId?: string;
   name?: string;
   status?: string;
@@ -33,18 +35,37 @@ export interface SessionDiscoveryOptions {
   maxHistoricalTranscripts?: number;
 }
 
-export function normalizeClaudeStatus(rawStatus?: string): SessionStatus {
-  switch ((rawStatus ?? "").toLowerCase()) {
+export function normalizeClaudeStatus(
+  rawStatus?: string,
+  defaultIfMissing: SessionStatus = "stopped",
+): SessionStatus {
+  const normalized = (rawStatus ?? "").trim().toLowerCase();
+  if (!normalized) {
+    return defaultIfMissing;
+  }
+  switch (normalized) {
     case "running":
     case "busy":
     case "active":
     case "streaming":
+    case "working":
+    case "thinking":
+    case "in_progress":
+    case "executing":
+    case "responding":
+    case "tool_use":
       return "running";
     case "waiting":
     case "waiting_for_input":
+    case "waiting_for_permission":
     case "blocked":
+    case "needs_input":
+    case "awaiting_input":
+    case "permission":
+    case "input_needed":
       return "waiting";
     case "idle":
+    case "ready":
       return "idle";
     case "error":
     case "failed":
@@ -55,6 +76,10 @@ export function normalizeClaudeStatus(rawStatus?: string): SessionStatus {
     default:
       return "stopped";
   }
+}
+
+export function isLiveSessionStatus(status: SessionStatus): boolean {
+  return status === "running" || status === "waiting" || status === "idle";
 }
 
 export function normalizeClaudeKind(rawKind?: string): SessionKind {
@@ -128,17 +153,19 @@ export class SessionDiscovery {
     const includeCompleted = options?.includeCompleted ?? true;
     const byId = new Map<string, SessionSummary>();
 
-    // 1. Primary discovery: `claude agents --json [--all]`
+    // 1a. Primary discovery: `claude agents --json [--all]`
     const cliAgents = await this.queryClaudeAgents(includeCompleted);
     if (cliAgents !== null) {
       for (const agent of cliAgents) {
         if (!agent.sessionId || !isSafeSessionId(agent.sessionId)) continue;
         const cwd = agent.cwd ?? "";
+        const defaultIfMissing: SessionStatus =
+          agent.pid && isPidAlive(agent.pid) ? "idle" : "stopped";
         const summary = this.enrichWithTranscript({
           sessionId: agent.sessionId,
           name: agent.name || (cwd ? path.basename(cwd) : agent.sessionId.slice(0, 8)),
           cwd,
-          status: normalizeClaudeStatus(agent.status),
+          status: normalizeClaudeStatus(agent.status, defaultIfMissing),
           waitingFor: agent.waitingFor,
           kind: normalizeClaudeKind(agent.kind),
           startedAt: agent.startedAt ?? 0,
@@ -147,10 +174,26 @@ export class SessionDiscovery {
         });
         byId.set(summary.sessionId, summary);
       }
-    } else {
-      // Fallback: read ~/.claude/sessions/*.json directly if CLI failed/timed out
-      for (const sess of await this.readSessionFiles()) {
+    }
+
+    // 1b. Always merge live ~/.claude/sessions/*.json files as real-time source of truth
+    for (const sess of await this.readSessionFiles()) {
+      const existing = byId.get(sess.sessionId);
+      if (!existing) {
         byId.set(sess.sessionId, sess);
+      } else {
+        byId.set(
+          sess.sessionId,
+          this.enrichWithTranscript({
+            ...existing,
+            status: sess.status,
+            waitingFor: sess.waitingFor,
+            pid: sess.pid ?? existing.pid,
+            name: sess.name || existing.name,
+            cwd: sess.cwd || existing.cwd,
+            startedAt: sess.startedAt || existing.startedAt,
+          }),
+        );
       }
     }
 
@@ -158,10 +201,27 @@ export class SessionDiscovery {
     if (this.managedSessionsProvider) {
       for (const managed of this.managedSessionsProvider()) {
         const existing = byId.get(managed.sessionId);
+        if (
+          existing &&
+          isLiveSessionStatus(existing.status) &&
+          !isLiveSessionStatus(managed.status)
+        ) {
+          // Do not clobber a live external session with a stale exited managed record
+          const merged =
+            !existing.model && managed.model
+              ? { ...existing, model: managed.model }
+              : existing;
+          byId.set(merged.sessionId, merged);
+          continue;
+        }
         const merged: SessionSummary = this.enrichWithTranscript({
           ...existing,
           ...managed,
-          name: managed.name || existing?.name || path.basename(managed.cwd || "") || managed.sessionId.slice(0, 8),
+          name:
+            managed.name ||
+            existing?.name ||
+            path.basename(managed.cwd || "") ||
+            managed.sessionId.slice(0, 8),
         });
         byId.set(merged.sessionId, merged);
       }
@@ -265,12 +325,12 @@ export class SessionDiscovery {
   }
 
   private async readSessionFiles(): Promise<SessionSummary[]> {
-    const results: SessionSummary[] = [];
+    const byId = new Map<string, { summary: SessionSummary; freshness: number }>();
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(this.sessionsDir, { withFileTypes: true });
     } catch {
-      return results;
+      return [];
     }
 
     for (const entry of entries) {
@@ -282,25 +342,29 @@ export class SessionDiscovery {
         if (!parsed.sessionId || !isSafeSessionId(parsed.sessionId)) continue;
         if (parsed.pid && !isPidAlive(parsed.pid)) continue;
         const cwd = parsed.cwd ?? "";
-        results.push(
-          this.enrichWithTranscript({
-            sessionId: parsed.sessionId,
-            name: parsed.name || (cwd ? path.basename(cwd) : parsed.sessionId.slice(0, 8)),
-            cwd,
-            status: normalizeClaudeStatus(parsed.status),
-            waitingFor: parsed.waitingFor,
-            kind: normalizeClaudeKind(parsed.kind),
-            startedAt: parsed.startedAt ?? 0,
-            pid: parsed.pid,
-            transcriptExists: false,
-          }),
-        );
+        const defaultIfMissing: SessionStatus = parsed.pid ? "idle" : "stopped";
+        const summary = this.enrichWithTranscript({
+          sessionId: parsed.sessionId,
+          name: parsed.name || (cwd ? path.basename(cwd) : parsed.sessionId.slice(0, 8)),
+          cwd,
+          status: normalizeClaudeStatus(parsed.status, defaultIfMissing),
+          waitingFor: parsed.waitingFor,
+          kind: normalizeClaudeKind(parsed.kind),
+          startedAt: parsed.startedAt ?? 0,
+          pid: parsed.pid,
+          transcriptExists: false,
+        });
+        const freshness = parsed.statusUpdatedAt ?? parsed.updatedAt ?? parsed.startedAt ?? 0;
+        const prev = byId.get(summary.sessionId);
+        if (!prev || freshness >= prev.freshness) {
+          byId.set(summary.sessionId, { summary, freshness });
+        }
       } catch {
         // Skip unreadable or malformed session file
       }
     }
 
-    return results;
+    return Array.from(byId.values(), (item) => item.summary);
   }
 
   private async scanRecentTranscripts(

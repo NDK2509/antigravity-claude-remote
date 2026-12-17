@@ -261,3 +261,37 @@ test("ClaudeProcessManager passes --model and restarts managed session when mode
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("ClaudeProcessManager pollEvents reports managed=false for external sessions and managed=true for owned sessions", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-bridge-poll-"));
+  const mockScript = createMockClaudeScript(tmpDir);
+
+  const mgr = new ClaudeProcessManager({
+    spawnFn: (_cmd, args, opts) =>
+      spawn(process.execPath, [mockScript, ...args], {
+        cwd: opts.cwd,
+        stdio: opts.stdio,
+      }),
+    stopGraceMs: 500,
+  });
+
+  try {
+    const externalPoll = mgr.pollEvents("unknown-external-session", 0);
+    assert.equal(externalPoll.managed, false);
+    assert.equal(externalPoll.status, "stopped");
+    assert.deepEqual(externalPoll.events, []);
+
+    const res = await mgr.sendPrompt({
+      prompt: "hello",
+      cwd: tmpDir,
+      waitForCompletion: true,
+    });
+    const managedPoll = mgr.pollEvents(res.sessionId, 0);
+    assert.equal(managedPoll.managed, true);
+    assert.equal(managedPoll.status, "idle");
+    assert.ok(managedPoll.events.length > 0);
+  } finally {
+    await mgr.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -295,6 +295,7 @@ export class ClaudeProcessManager {
         events: [],
         nextCursor: cursor,
         status: "stopped",
+        managed: false,
       };
     }
 
@@ -305,6 +306,7 @@ export class ClaudeProcessManager {
       nextCursor: record.nextCursor,
       status: record.status,
       waitingFor: record.waitingFor,
+      managed: true,
     };
   }
 

@@ -111,6 +111,15 @@ interface PollEventsResult {
   nextCursor: number;
   status: SessionStatus;
   waitingFor?: string;
+  managed?: boolean;
+}
+
+interface StopSessionResult {
+  sessionId: string;
+  stopped: boolean;
+  method: "sigint" | "sigterm" | "claude_stop" | "not_running";
+  status: SessionStatus;
+  message: string;
 }
 
 interface ClaudeModelInfo {
@@ -1071,15 +1080,29 @@ function getWorkspaceLabel(cwd: string): string {
   return parts[parts.length - 1] || cwd;
 }
 
+const STATUS_LABELS: Record<SessionStatus, string> = {
+  running: "Running",
+  waiting: "Waiting",
+  idle: "Idle",
+  stopped: "Stopped",
+  error: "Error",
+};
+
 function statusPriority(status: SessionStatus): number {
-  if (status === "running") return 3;
-  if (status === "waiting") return 2;
+  if (status === "running") return 4;
+  if (status === "waiting") return 3;
+  if (status === "idle") return 2;
   if (status === "error") return 1;
   return 0;
 }
 
 function matchesSessionFilter(s: SessionSummary): boolean {
-  if (statusFilter === "active" && s.status !== "running" && s.status !== "waiting") {
+  if (
+    statusFilter === "active" &&
+    s.status !== "running" &&
+    s.status !== "waiting" &&
+    s.status !== "idle"
+  ) {
     return false;
   }
   if (statusFilter === "waiting" && s.status !== "waiting") {
@@ -1192,11 +1215,19 @@ function renderSessionList(): void {
 
       const subRow = document.createElement("div");
       subRow.className = "session-item-sub";
+      const subLeft = document.createElement("span");
+      subLeft.className = "session-item-sub-left";
+      const statusPill = document.createElement("span");
+      statusPill.className = `session-item-status session-status-${s.status}`;
+      statusPill.textContent = STATUS_LABELS[s.status];
       const kindSpan = document.createElement("span");
       kindSpan.textContent = s.kind;
+      subLeft.appendChild(statusPill);
+      subLeft.appendChild(kindSpan);
+
       const idSpan = document.createElement("span");
       idSpan.textContent = s.sessionId.slice(0, 8);
-      subRow.appendChild(kindSpan);
+      subRow.appendChild(subLeft);
       subRow.appendChild(idSpan);
       item.appendChild(subRow);
 
@@ -1237,17 +1268,10 @@ function updateTopBarMeta(): void {
   activeSessionName.textContent = sess?.name ?? "No session selected";
 
   statusBadge.className = `status-badge status-${status}`;
-  const labelMap: Record<SessionStatus, string> = {
-    running: "Running",
-    waiting: "Waiting",
-    idle: "Idle",
-    stopped: "Stopped",
-    error: "Error",
-  };
-  statusText.textContent = labelMap[status];
+  statusText.textContent = STATUS_LABELS[status];
   statusBadge.title = sess?.waitingFor
     ? `Waiting: ${sess.waitingFor}`
-    : `Status: ${labelMap[status]}`;
+    : `Status: ${STATUS_LABELS[status]}`;
 
   const fullCwd = sess?.cwd || requestedCwd || "";
   cwdDisplay.textContent = shortenPath(fullCwd);
@@ -1654,6 +1678,11 @@ async function pollOnce(): Promise<void> {
       renderSessionList();
     }
 
+    if (res.managed === false) {
+      stopPolling();
+      return;
+    }
+
     eventCursor = Math.max(eventCursor, res.nextCursor ?? eventCursor);
     applyPolledEvents(res.events ?? []);
 
@@ -1713,18 +1742,22 @@ async function loadSessionTranscript(sessionId: string): Promise<void> {
     renderTranscript(false);
     scrollToBottom();
 
-    const pollRes = await callServerTool<PollEventsResult>("claude_poll_events", {
-      sessionId,
-      cursor: 0,
-    });
-    if (seq !== selectionSeq) return;
-    eventCursor = pollRes.nextCursor ?? 0;
-    if (pollRes.events?.length) {
-      applyPolledEvents(pollRes.events);
-      scrollToBottom();
-    }
-    if (pollRes.status === "running" || sess?.status === "running") {
-      startPolling();
+    if (sess?.kind === "managed") {
+      const pollRes = await callServerTool<PollEventsResult>("claude_poll_events", {
+        sessionId,
+        cursor: 0,
+      });
+      if (seq !== selectionSeq) return;
+      if (pollRes.managed !== false) {
+        eventCursor = pollRes.nextCursor ?? 0;
+        if (pollRes.events?.length) {
+          applyPolledEvents(pollRes.events);
+          scrollToBottom();
+        }
+        if (pollRes.status === "running") {
+          startPolling();
+        }
+      }
     }
   } catch (err) {
     if (seq === selectionSeq) {
@@ -1792,8 +1825,10 @@ async function refreshSessions(preserveSelection = true, manual = false): Promis
     renderSessionList();
 
     const active = getSelectedSession();
-    if (active?.status === "running") {
+    if (active?.kind === "managed" && active.status === "running") {
       startPolling();
+    } else {
+      stopPolling();
     }
   } catch (err) {
     if (manual) {
@@ -1864,6 +1899,8 @@ async function handleSendPrompt(): Promise<void> {
       renderSessionList();
     } else {
       sess.status = "running";
+      sess.kind = "managed";
+      sess.waitingFor = undefined;
       sess.model = res.model ?? selectedModel;
       renderSessionList();
     }
@@ -1895,20 +1932,30 @@ async function handleStopSession(): Promise<void> {
   clearError();
   stopBtn.disabled = true;
   try {
-    await callServerTool("claude_stop_session", { sessionId: selectedSessionId });
-    const sess = getSelectedSession();
-    if (sess) {
-      sess.status = "stopped";
+    const res = await callServerTool<StopSessionResult>("claude_stop_session", {
+      sessionId: selectedSessionId,
+    });
+    if (res.stopped) {
+      const sess = getSelectedSession();
+      if (sess) {
+        sess.status = res.status;
+        sess.waitingFor = undefined;
+      }
+      if (streamingTurn) {
+        turns.push({ ...streamingTurn });
+        streamingTurn = null;
+      }
+      stopPolling();
+      renderSessionList();
+      renderTranscript(false);
+      showToast("Session stopped");
+    } else {
+      updateTopBarMeta();
+      showToast(res.message || "Could not stop external session");
+      void refreshSessions(true, false);
     }
-    if (streamingTurn) {
-      turns.push({ ...streamingTurn });
-      streamingTurn = null;
-    }
-    stopPolling();
-    renderSessionList();
-    renderTranscript(false);
-    showToast("Session stopped");
   } catch (err) {
+    updateTopBarMeta();
     showError(err instanceof Error ? err.message : String(err));
   }
 }
